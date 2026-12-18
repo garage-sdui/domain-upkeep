@@ -14,13 +14,16 @@ const SECRET = process.env.INTERNAL_SECRET ?? 'local-internal-secret';
 let base = '';
 let server: Server;
 
-const call = (path: string, init: { method?: string; body?: unknown; tenant?: string; sub?: string; key?: string; secret?: string | null } = {}) =>
+/** A manager's permissions, unless a test says otherwise. */
+const MANAGER = 'upkeep:read,upkeep:request,upkeep:manage';
+const call = (path: string, init: { method?: string; body?: unknown; tenant?: string; sub?: string; key?: string; secret?: string | null; permissions?: string } = {}) =>
   fetch(`${base}${path}`, {
     method: init.method ?? 'GET',
     headers: {
       'content-type': 'application/json',
       ...(init.secret !== null && { 'x-garage-internal': init.secret ?? SECRET }),
       'x-garage-tenant': init.tenant ?? 'northside',
+      'x-garage-permissions': init.permissions ?? MANAGER,
       ...(init.sub && { 'x-garage-sub': init.sub }),
       ...(init.key && { 'idempotency-key': init.key }),
     },
@@ -40,6 +43,25 @@ describe('who may call', () => {
   it('refuses a call that does not carry the internal secret', async () => {
     expect((await call('/requests', { secret: null })).status).toBe(401);
     expect((await call('/requests', { secret: 'wrong' })).status).toBe(401);
+  });
+});
+
+describe('permissions, checked again in the service', () => {
+  it('refuses a person without the permission a call needs', async () => {
+    expect((await call('/requests', { permissions: '' })).status).toBe(403);
+    expect((await call('/requests', { method: 'POST', permissions: 'upkeep:read', body: { vehicleId: 'v1', title: 'Brakes' } })).status).toBe(403);
+    expect((await call('/recalls?make=FORD&model=F-150&year=2013', { permissions: '' })).status).toBe(403);
+  });
+
+  it('shows someone who does not manage upkeep their own requests only, whatever the query asks', async () => {
+    const driver = 'upkeep:read,upkeep:request';
+    await call('/requests', { method: 'POST', tenant: 'own-a', sub: 'ann', permissions: driver, body: { vehicleId: 'v1', title: 'Ann asked' } });
+    await call('/requests', { method: 'POST', tenant: 'own-a', sub: 'bob', permissions: driver, body: { vehicleId: 'v1', title: 'Bob asked' } });
+    const titles = async (path: string) => ((await (await call(path, { tenant: 'own-a', sub: 'ann', permissions: driver })).json()) as { rows: { title: string }[] }).rows.map((r) => r.title);
+    expect(await titles('/requests')).toEqual(['Ann asked']);
+    expect(await titles('/requests?requestedBy=bob')).toEqual(['Ann asked']);
+    expect(await titles('/requests?vehicleId=v1')).toEqual(['Ann asked']);
+    expect(((await (await call('/requests/stats', { tenant: 'own-a', sub: 'ann', permissions: driver })).json()) as { rows: unknown[] }).rows).toEqual([]);
   });
 });
 
@@ -129,6 +151,13 @@ describe('booking a service day', () => {
     expect((await book('book-d', day, 'Other business')).status).toBe(201);
   });
 
+  it('keeps the limit when many people book the same day at once', async () => {
+    const day = weekday(7);
+    const answers = await Promise.all(Array.from({ length: 8 }, (_, i) => book('book-f', day, `At once ${i}`)));
+    expect(answers.filter((a) => a.status === 201)).toHaveLength(3);
+    expect(answers.filter((a) => a.status === 422)).toHaveLength(5);
+  });
+
   it('is not a booking when the request says nothing about booking: no day is needed', async () => {
     const response = await call('/requests', { method: 'POST', tenant: 'book-e', body: { vehicleId: 'v1', title: 'Just a request' } });
     expect(((await response.json()) as { request: { status: string } }).request.status).toBe('requested');
@@ -164,6 +193,7 @@ describe('the contract in contracts/upkeep.openapi.json', () => {
       ['GET', '/requests?first=5', '/requests', 200, { tenant: 'contract-test' }],
       ['GET', '/requests/stats', '/requests/stats', 200, { tenant: 'contract-test' }],
       ['GET', '/recalls?make=FORD&model=F-150&year=2013&first=3', '/recalls', 200],
+      ['GET', '/requests', '/requests', 403, { tenant: 'contract-test', permissions: '' }],
     ];
     const wrong: string[] = [];
     for (const [method, url, template, status, init] of cases) {

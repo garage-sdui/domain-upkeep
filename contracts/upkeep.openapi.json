@@ -85,6 +85,9 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "$ref": "#/components/parameters/permissions"
           }
         ],
         "responses": {
@@ -100,6 +103,16 @@
           },
           "503": {
             "description": "Not reachable and nothing recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person does not have the permission this needs",
             "content": {
               "application/json": {
                 "schema": {
@@ -167,6 +180,12 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/permissions"
+          },
+          {
+            "$ref": "#/components/parameters/sub"
           }
         ],
         "responses": {
@@ -176,6 +195,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestPage"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person does not have the permission this needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
                 }
               }
             }
@@ -196,6 +225,9 @@
           },
           {
             "$ref": "#/components/parameters/sub"
+          },
+          {
+            "$ref": "#/components/parameters/permissions"
           }
         ],
         "responses": {
@@ -228,6 +260,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "The person does not have the permission this needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -251,6 +293,9 @@
           },
           {
             "$ref": "#/components/parameters/tenant"
+          },
+          {
+            "$ref": "#/components/parameters/permissions"
           }
         ],
         "responses": {
@@ -260,6 +305,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Stats"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person does not have the permission this needs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Message"
                 }
               }
             }
@@ -302,6 +357,15 @@
         "in": "header",
         "required": false,
         "description": "The same key twice changes things once.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "permissions": {
+        "name": "x-garage-permissions",
+        "in": "header",
+        "required": false,
+        "description": "The signed-in person's permissions, comma-separated, as the subgraph passed them on. The service checks them again: reading needs upkeep:read, asking for service upkeep:request; without upkeep:manage a person sees only the requests they made.",
         "schema": {
           "type": "string"
         }

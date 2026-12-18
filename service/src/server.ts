@@ -3,14 +3,13 @@ import express from 'express';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { addRequest, bookedOn, claimKey, finishKey, listRequests, migrate, releaseKey, statsFor, type ServiceRequest } from './db.js';
+import { addRequest, bookedOn, claimKey, finishKey, listRequests, MAX_PER_DAY, migrate, releaseKey, statsFor, type ServiceRequest } from './db.js';
 
 const port = Number(process.env.PORT ?? 5610);
 const secret = process.env.INTERNAL_SECRET ?? 'local-internal-secret';
 const recorded = JSON.parse(readFileSync(join(process.cwd(), 'service', 'fixtures', 'recalls.json'), 'utf8')) as Record<string, Recall[]>;
 
 interface Recall { id: string; title: string; component: string; reportedOn: string; summary: string }
-const MAX_PER_DAY = 3;
 const DAYS_AHEAD = 60;
 /** What is wrong with a booking day, in words for the person, or nothing. Weekdays only, tomorrow to 60 days away, three a day. */
 export async function dayProblem(tenantId: string, day: string, today = new Date()): Promise<string | undefined> {
@@ -68,10 +67,18 @@ app.use((req, res, next) => {
   next();
 });
 const tenant = (req: express.Request) => req.header('x-garage-tenant')!;
+/** The person's permissions, as the graph passed them on. The service checks them again (AGENTS.md). */
+const permissions = (req: express.Request) => new Set((req.header('x-garage-permissions') ?? '').split(',').map((p) => p.trim()).filter(Boolean));
+const needs = (permission: string): express.RequestHandler => (req, res, next) => {
+  if (!permissions(req).has(permission)) return void res.status(403).json({ message: `That needs the permission ${permission}.` });
+  next();
+};
+/** Whoever manages upkeep sees every request of the business. Anyone else sees the requests they made. */
+const ownOnly = (req: express.Request) => !permissions(req).has('upkeep:manage');
 /** Passes a failed query on to the error handler instead of leaving the request hanging. */
 const wrap = (fn: (req: express.Request, res: express.Response) => Promise<unknown>): express.RequestHandler => (req, res, next) => void fn(req, res).catch(next);
 
-app.get('/recalls', async (req, res) => {
+app.get('/recalls', needs('upkeep:read'), async (req, res) => {
   const { make = '', model = '', year = '0', first = '10' } = req.query as Record<string, string>;
   if (!make || !model || !Number(year)) return void res.json({ rows: [], recorded: false });
   try {
@@ -81,12 +88,14 @@ app.get('/recalls', async (req, res) => {
     res.status(503).json({ message: error instanceof Error ? error.message : 'Unavailable' });
   }
 });
-app.get('/requests', wrap(async (req, res) => {
-  const { status = '', vehicleId = '', requestedBy = '', first = '20', after = '0' } = req.query as Record<string, string>;
+app.get('/requests', needs('upkeep:read'), wrap(async (req, res) => {
+  const { status = '', vehicleId = '', first = '20', after = '0' } = req.query as Record<string, string>;
+  // Someone who does not manage upkeep sees their own requests, whatever the query asks for.
+  const requestedBy = ownOnly(req) ? req.header('x-garage-sub') ?? '-' : String(req.query.requestedBy ?? '');
   res.json(await listRequests(tenant(req), { status, vehicleId, requestedBy, first: Math.max(1, Math.min(Number(first) || 20, 50)), after: Math.max(0, Number(after) || 0) }));
 }));
-app.get('/requests/stats', wrap(async (req, res) => res.json({ rows: await statsFor(tenant(req)) })));
-app.post('/requests', wrap(async (req, res) => {
+app.get('/requests/stats', needs('upkeep:read'), wrap(async (req, res) => res.json({ rows: ownOnly(req) ? [] : await statsFor(tenant(req)) })));
+app.post('/requests', needs('upkeep:request'), wrap(async (req, res) => {
   const key = req.header('idempotency-key');
   const hash = createHash('sha256').update(JSON.stringify(req.body ?? {})).digest('hex');
   if (key) {
@@ -108,14 +117,16 @@ app.post('/requests', wrap(async (req, res) => {
   let out: { status: number; body: unknown };
   if (problems.length > 0) out = { status: 422, body: { problems } };
   else {
-    const request: ServiceRequest = { id: `r${randomUUID().slice(0, 6)}`, tenant: tenant(req), vehicleId: String(vehicleId), title: String(title).trim(), notes: String(notes), status: booking === true ? 'scheduled' : 'requested', ...(day && { preferredDay: day }), ...(booking === true && { scheduledFor: day }), requestedOn: new Date().toISOString().slice(0, 10), requestedBy: req.header('x-garage-sub') ?? '', estimatedDays: 2 };
+    const request: ServiceRequest = { id: `r${randomUUID().replaceAll('-', '').slice(0, 12)}`, tenant: tenant(req), vehicleId: String(vehicleId), title: String(title).trim(), notes: String(notes), status: booking === true ? 'scheduled' : 'requested', ...(day && { preferredDay: day }), ...(booking === true && { scheduledFor: day }), requestedOn: new Date().toISOString().slice(0, 10), requestedBy: req.header('x-garage-sub') ?? '', estimatedDays: 2 };
+    let added: Awaited<ReturnType<typeof addRequest>>;
     try {
-      await addRequest(request);
+      added = await addRequest(request);
     } catch (error) {
       if (key) await releaseKey(tenant(req), key);
       throw error;
     }
-    out = { status: 201, body: { request } };
+    // Two bookings at once for the last place: the database's own count decides, and one is told the day is full.
+    out = added === 'day-full' ? { status: 422, body: { problems: [{ field: 'preferredDay', message: 'That day is full. Pick another.' }] } } : { status: 201, body: { request } };
   }
   // Only what worked is remembered. A refusal changed nothing, so the form may be sent again, corrected, with the same key.
   if (key) await (out.status < 400 ? finishKey(tenant(req), key, hash, out.status, out.body) : releaseKey(tenant(req), key));

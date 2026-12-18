@@ -12,7 +12,7 @@ interface Ctx extends BaseContext {
 }
 const extend = (base: BaseContext): Omit<Ctx, keyof BaseContext> => ({
   async call<T>(path: string, init: { method?: string; body?: unknown; key?: string } = {}) {
-    const answer = await callBackend<T>(`${service}${path}`, { ...init, tenant: base.principal.tenant, trace: base.traceparent, headers: { 'x-garage-internal': secret, 'x-garage-sub': base.principal.sub, ...(init.key && { 'idempotency-key': init.key }) } });
+    const answer = await callBackend<T>(`${service}${path}`, { ...init, tenant: base.principal.tenant, trace: base.traceparent, headers: { 'x-garage-internal': secret, 'x-garage-sub': base.principal.sub, 'x-garage-permissions': base.principal.permissions.join(','), ...(init.key && { 'idempotency-key': init.key }) } });
     if (!answer.ok) {
       if (answer.status === 422 && answer.problems) return { problems: answer.problems } as T;
       throw new Error(answer.message);
@@ -72,7 +72,7 @@ await startSubgraph<Ctx>({
       },
       serviceRequests: async (v: { id: string }, a: { first: number }, ctx: Ctx) => {
         requirePermission(ctx, 'upkeep:read');
-        return (await ctx.call<{ rows: unknown[] }>(`/requests${qs({ vehicleId: v.id, first: Math.min(a.first, 50) })}`)).rows;
+        return (await ctx.call<{ rows: unknown[] }>(`/requests${qs({ vehicleId: v.id, first: Math.min(a.first, 50), requestedBy: ownOnly(ctx) ? ctx.principal.sub : undefined })}`)).rows;
       },
     },
   },

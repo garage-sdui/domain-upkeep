@@ -12,12 +12,14 @@
     "start:service": "node dist/service/src/server.js",
     "start:graph": "node dist/graph/src/server.js",
     "image": "node scripts/image.mjs",
-    "graph:check": "garage check --remote"
+    "graph:check": "garage check --remote",
+    "docker:dev": "node ../stack/scripts/stack.mjs dev domain-upkeep",
+    "docker:debug": "node ../stack/scripts/stack.mjs debug domain-upkeep"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "^3.1191.0",
     "@aws-sdk/lib-dynamodb": "^3.1191.0",
-    "@garage/cli": "^0.2.0",
+    "@garage/cli": "^0.3.1",
     "@garage/screen-schema": "^0.1.0",
     "@garage/subgraph-kit": "^0.1.0",
     "express": "^5.1.0",

@@ -3,11 +3,13 @@
 x-image: &image
   image: localhost:5001/garage/upkeep:${IMAGE_TAG:-dev}
   pull_policy: missing
+  mem_limit: 256m
 
 services:
   # This team's own DynamoDB (DynamoDB Local), apart from the platform's. Only this team's service uses it.
   upkeep-db:
     restart: unless-stopped
+    mem_limit: 384m
     image: amazon/dynamodb-local:3.3.2
     user: root
     working_dir: /home/dynamodblocal
