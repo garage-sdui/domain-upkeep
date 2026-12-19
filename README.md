@@ -21,3 +21,7 @@ npm run image            # builds and pushes localhost:5001/garage/upkeep:dev
 | `deploy/compose.yml` | What this team runs; the stack finds it by itself |
 
 To run it with everything else: `node ../stack/scripts/stack.mjs build domain-upkeep && node ../stack/scripts/stack.mjs up`.
+
+## Components
+
+Use the core components first. If a screen needs one that does not exist, write its contract in the sdk (`contracts/upkeep/<Name>.v1.json`, with a fallback made only of core components) and its code in the web and mobile apps (`src/domains/upkeep/`, which this team owns through CODEOWNERS). A screen may name it in any app: an app that was not built with it draws its fallback.
