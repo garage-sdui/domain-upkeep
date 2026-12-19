@@ -25,6 +25,7 @@
     }
   ],
   "subgraph": "upkeep",
+  "repo": "garage-sdui/domain-upkeep",
   "flags": [
     "upkeep-online-booking",
     "upkeep-insights"
